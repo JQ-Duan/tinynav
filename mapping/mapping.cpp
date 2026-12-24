@@ -1,4 +1,5 @@
 #include "mapping/detail.hpp"
+#include "mapping/colmap.hpp"
 #include "maps/navigation_map.hpp"
 #include "frontend/features/geometry_checker.hpp"
 
@@ -338,6 +339,7 @@ void Builder::finish() {
     pois << R"({"0":{"id":0,"name":"home","position":[0.0,0.0,0.0]}})" << '\n';
     pois.close();
     b.db.reset();
+    export_colmap(b.output.path());
     b.output.publish();
 }
 
