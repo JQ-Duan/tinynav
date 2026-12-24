@@ -1,6 +1,8 @@
 #include "runtime/application.hpp"
 #include "runtime/session.hpp"
 #include "runtime/live.hpp"
+#include "runtime/color.hpp"
+#include <cstdlib>
 
 #include <filesystem>
 #include <fstream>
@@ -36,6 +38,7 @@ double number(const std::string& s) {
 
 Options parse(const std::vector<std::string>& args) {
     Options o;
+    if (auto root = std::getenv("TINYNAV_DB_PATH"); root && *root) o.root = root;
     o.command = args.at(1);
     const bool online = o.command == "live" || o.command == "serve";
     bool calibrated = false;
@@ -125,6 +128,7 @@ int process_bag(const Options& o, Progress progress) {
         for (int i=0; i<3; ++i) for (int j=0; j<4; ++j) csv << ",T" << i << j;
         csv << '\n' << std::setprecision(17);
     }
+    std::set<std::int64_t> keyframes;
     int predictions = 0;
     pipe.odometry = [&](const frontend::Prediction& p) {
         ++predictions;
@@ -134,8 +138,10 @@ int process_bag(const Options& o, Progress progress) {
     };
     pipe.frame_ready = [&](const frontend::Output& output) {
         const auto& v = output.estimate;
-        if (builder && v.keyframe_selected)
+        if (builder && v.keyframe_selected) {
             builder->add(keyframe(output), output.frame.left_gray, output.frame.calibration.baseline_m);
+            keyframes.insert(output.frame.timestamp_ns);
+        }
         session.locate(output);
         if (csv.is_open()) {
             csv << output.frame.timestamp_ns << ',' << (v.status != frontend::VioStatus::ImuOnly)
@@ -152,7 +158,10 @@ int process_bag(const Options& o, Progress progress) {
               << " keyframes=" << c.keyframes << " predictions=" << predictions << " fixes=" << session.fixes() << '\n';
     if (!c.last_error.empty()) std::cerr << "Last diagnostic: " << c.last_error << '\n';
     if (c.tracking < 2 || (!o.map.empty() && !session.fixes())) return 2;
-    if (builder) builder->finish();
+    if (builder) {
+        attach_color(o,*builder,std::move(keyframes),progress);
+        builder->finish();
+    }
     if (progress) progress(100.f);
     return 0;
 }

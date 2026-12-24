@@ -212,9 +212,9 @@ endif()
 
 if(TINYNAV_ENABLE_VIO)
     add_subdirectory(web)
-    target_sources(tinynav_runtime PRIVATE runtime/live.cpp)
+    target_sources(tinynav_runtime PRIVATE runtime/live.cpp runtime/color.cpp)
     target_link_libraries(tinynav_runtime tinynav_sensor_receiver tinynav_navigation
-        tinynav_web JsonCpp::JsonCpp)
+        tinynav_web tinynav_semantics JsonCpp::JsonCpp)
 endif()
 
 if(TINYNAV_ENABLE_VIO AND BUILD_TESTING)
