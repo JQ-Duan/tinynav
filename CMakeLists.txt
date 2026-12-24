@@ -225,3 +225,4 @@ if(TINYNAV_ENABLE_VIO AND BUILD_TESTING)
     set_tests_properties(runtime_live PROPERTIES TIMEOUT 30
         ENVIRONMENT "ROS_DOMAIN_ID=192;ROS_LOCALHOST_ONLY=1")
 endif()
+add_subdirectory(semantics)
