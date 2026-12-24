@@ -244,6 +244,23 @@ void rejection_and_visual_recovery() {
     CHECK(!estimator.latest_state() && estimator.window().frames.empty() && !estimator.reference_features());
 }
 
+void lost_reference() {
+    VioEstimator estimator(configuration());
+    initialize(estimator);
+    for (int id : {2, 3}) {
+        auto data = frame(id);
+        auto visual = vision(data, estimator.reference_features());
+        visual.status = VisualStatus::GeometryRejected;
+        visual.geometry.reset();
+        const auto result = estimator.process(data, visual);
+        CHECK(result.accepted && result.status == VioStatus::ImuOnly && !result.keyframe_selected);
+    }
+    CHECK(estimator.reference_features()->frame_id == 3);
+    auto data = frame(4);
+    const auto recovered = estimator.process(data, vision(data, estimator.reference_features()));
+    CHECK(recovered.accepted && recovered.status == VioStatus::Tracking);
+}
+
 void overlapping_imu_immutability() {
     VioEstimator estimator(configuration());
     initialize(estimator);
@@ -328,6 +345,7 @@ int main() {
         initialization_requires_visual_data();
         window_and_nonkeyframe_intervals();
         rejection_and_visual_recovery();
+        lost_reference();
         overlapping_imu_immutability();
         rotating_rig_with_camera_extrinsic();
         std::cout << "7 VIO estimator/initializer test groups passed\n";

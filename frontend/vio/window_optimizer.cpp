@@ -170,7 +170,11 @@ OptimizationResult WindowOptimizer::optimize(const WindowData& window,
         }
 
         const auto visual_noise = gtsam::noiseModel::Isotropic::Sigma(3, config_.optimizer.pixel_sigma);
-        const gtsam::SmartStereoProjectionParams smart_parameters;
+        gtsam::SmartStereoProjectionParams smart_parameters;
+        // GTSAM 4.2's default can throw a string literal when an intermediate
+        // solution loses triangulation. Suppress this factor during that step.
+        // The accepted solution is still checked for every valid point below.
+        smart_parameters.degeneracyMode = gtsam::ZERO_ON_DEGENERACY;
         std::vector<gtsam::Cal3_S2Stereo::shared_ptr> calibrations;
         for (const auto& frame : window.frames) {
             const auto& k = frame.features.intrinsics;

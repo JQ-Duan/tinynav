@@ -251,6 +251,20 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
                 result.detail = "Visual optimization unavailable; using IMU prediction: " + optimized.detail;
             }
         }
+        // Do not keep matching an old view indefinitely after a fast turn.
+        // Re-seed the visual window at the propagated state, preserving IMU
+        // bias and time. This frame is still degraded and cannot enter a map.
+        auto losses = result.status == VioStatus::ImuOnly ? consecutive_losses_ + 1 : 0;
+        if (losses >= 2 && visual.current_features &&
+            usable_feature_count(frame, *visual.current_features) >= config_.optimizer.min_tracks) {
+            WindowData seed;
+            seed.frames.push_back(make_frame(frame, *visual.current_features, predicted));
+            pending = after_anchor(pending, frame.timestamp_ns);
+            result.detail += "; re-seeded visual window from IMU";
+            window_.commit(seed);
+            losses = 0;
+        }
+        consecutive_losses_ = losses;
         pending_imu_ = std::move(pending);
         latest_state_ = output_state;
         result.accepted = true;
@@ -282,6 +296,7 @@ void VioEstimator::reset() {
     latest_state_.reset();
     pending_imu_.clear();
     imu_frame_id_.clear();
+    consecutive_losses_ = 0;
 }
 
 }  // namespace tinynav::frontend
