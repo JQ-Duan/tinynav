@@ -98,7 +98,7 @@ void attach_color(const Options& o, mapping::Builder& builder, std::set<std::int
     reader.set_filter(topics);
     std::unique_ptr<infrastructure::InferenceSession> model;
 #ifdef TINYNAV_TENSORRT
-    const auto path = o.models / "siglip_vit_b_16_webli_image_fp16_aarch64.plan";
+    const auto path = o.plan("siglip_vit_b_16_webli_image_fp16");
     if (!o.pipeline.cpu_orb && std::filesystem::is_regular_file(path))
         model = std::make_unique<infrastructure::TensorRtSession>(path.string());
 #endif

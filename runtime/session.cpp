@@ -5,13 +5,23 @@
 
 namespace tinynav::runtime {
 
+std::filesystem::path Options::plan(const std::string& stem) const {
+#if defined(__aarch64__)
+    return models / (stem + "_aarch64.plan");
+#elif defined(__x86_64__)
+    return models / (stem + "_x86_64.plan");
+#else
+    return models / (stem + ".plan");
+#endif
+}
+
 Session::Session(const Options& o) : pipeline(o.pipeline), options_(o) {}
 
 mapping::Config Session::mapping_config() {
 #ifdef TINYNAV_TENSORRT
     if (!options_.pipeline.cpu_orb && !dino_) {
         dino_ = std::make_unique<infrastructure::TensorRtSession>(
-            (options_.models / "dinov2_base_224x224_fp16_aarch64.plan").string());
+            options_.plan("dinov2_base_224x224_fp16").string());
     }
 #endif
     return {dino_.get(), [this](const auto& a, const auto& b) { return pipeline.match(a,b); }};

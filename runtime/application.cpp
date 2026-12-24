@@ -39,11 +39,28 @@ double number(const std::string& s) {
 Options parse(const std::vector<std::string>& args) {
     Options o;
     if (auto root = std::getenv("TINYNAV_DB_PATH"); root && *root) o.root = root;
+    if (auto site = std::getenv("TINYNAV_SITE"); site && *site) o.site = site;
+    if (auto models = std::getenv("TINYNAV_MODEL_DIR"); models && *models) o.models = models;
+    if (auto robot = std::getenv("ROBOT_TYPE"); robot && *robot) o.robot = robot;
     o.command = args.at(1);
     const bool online = o.command == "live" || o.command == "serve";
     bool calibrated = false;
     if (!online && o.command != "replay" && o.command != "map") throw std::invalid_argument("Unknown command " + o.command);
     auto& p = o.pipeline;
+    auto frequency = [&](double hz) {
+        if (hz < 0.5 || hz > 120) throw std::invalid_argument("Expected 0.5..120 Hz");
+        p.frame_period_ns = static_cast<std::int64_t>(1e9 / hz);
+    };
+    auto depth = [&](const std::string& mode) {
+        if (mode != "zed" && mode != "retinify") throw std::invalid_argument("Invalid depth mode");
+        p.assembler.require_depth = mode == "zed";
+    };
+    if (auto mode = std::getenv("TINYNAV_DEPTH_SOURCE")) depth(mode);
+    if (auto hz = std::getenv("TINYNAV_MAX_PERCEPTION_HZ")) frequency(number(hz));
+    if (auto accel = std::getenv("TINYNAV_IMU_ACCEL_NOISE_DENSITY"))
+        p.vio.imu_noise.accel_noise_density = number(accel);
+    if (auto gyro = std::getenv("TINYNAV_IMU_GYRO_NOISE_DENSITY"))
+        p.vio.imu_noise.gyro_noise_density = number(gyro);
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto& key = args.at(i);
         auto value = [&]() -> const std::string& {
@@ -67,17 +84,10 @@ Options parse(const std::vector<std::string>& args) {
         }
         else if (key == "--orb") p.cpu_orb = true;
         else if (key == "--model-dir") o.models = value();
-        else if (key == "--depth") {
-            const auto& mode = value();
-            if (mode != "zed" && mode != "retinify") throw std::invalid_argument("Invalid depth mode");
-            p.assembler.require_depth = mode == "zed";
-        }
+        else if (key == "--depth") depth(value());
         else if (key == "--integer-depth-scale") p.depth.integer_depth_scale = number(value());
-        else if (key == "--hz") {
-            auto hz = number(value());
-            if (hz < 0.5 || hz > 120) throw std::invalid_argument("Expected 0.5..120 Hz");
-            p.frame_period_ns = static_cast<std::int64_t>(1e9 / hz);
-        } else if (key == "--legacy-axes" || key == "--extrinsic") {
+        else if (key == "--hz") frequency(number(value()));
+        else if (key == "--legacy-axes" || key == "--extrinsic") {
             if (p.vio.T_imu_camera) throw std::invalid_argument("Specify one extrinsic");
             auto pose = cv::Matx44d::eye();
             if (key == "--extrinsic") {
@@ -105,9 +115,16 @@ Options parse(const std::vector<std::string>& args) {
         p.vio.T_imu_camera = cv::Matx44d::eye();
     }
     if (!p.assembler.require_depth)
-        p.retinify = (o.models / "retinify_0_1_5_dynamic_aarch64.plan").string();
-    p.superpoint = (o.models / "superpoint_fp16_dynamic_aarch64.plan").string();
-    p.lightglue = (o.models / "lightglue_trt85_safe_fp16_aarch64.plan").string();
+        p.retinify = o.plan("retinify_0_1_5_dynamic").string();
+    p.vio.max_speed_mps = 2.0;
+    if (!calibrated) {
+        p.vio.initializer.legacy_camera_axes = true;
+        p.vio.initializer.min_duration_ns = 1;  // 200 stationary samples at the device rate.
+    }
+    p.superpoint = o.plan("superpoint_fp16_dynamic").string();
+    p.lightglue = o.plan("lightglue_trt85_safe_fp16").string();
+    if (!p.cpu_orb && !fs::exists(p.lightglue) && fs::exists(o.plan("lightglue_fp16")))
+        p.lightglue = o.plan("lightglue_fp16").string();
     return o;
 }
 
