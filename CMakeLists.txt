@@ -230,6 +230,9 @@ if(TINYNAV_ENABLE_VIO)
     add_subdirectory(platforms)
 endif()
 
+option(TINYNAV_ENABLE_ZED "Build the ZED SDK camera and SVO input" OFF)
+add_subdirectory(zed)
+
 if(TINYNAV_ENABLE_VIO)
     find_package(jsoncpp CONFIG REQUIRED)
 endif()
