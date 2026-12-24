@@ -1,0 +1,20 @@
+if(NOT TINYNAV_ENABLE_VIO)
+    return()
+endif()
+
+find_package(OpenCV 4 REQUIRED COMPONENTS core calib3d imgproc imgcodecs)
+add_library(tinynav_mapping graph.cpp grid.cpp vlad.cpp mapping.cpp)
+target_link_libraries(tinynav_mapping PUBLIC tinynav_keyframes tinynav_inference
+    PRIVATE tinynav_visual_frontend tinynav_raycast gtsam opencv_calib3d opencv_imgproc opencv_imgcodecs)
+target_compile_features(tinynav_mapping PUBLIC cxx_std_17)
+set_target_properties(tinynav_mapping PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(tinynav_mapping PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(mapping_test mapping_test.cpp)
+    target_link_libraries(mapping_test PRIVATE tinynav_mapping opencv_imgcodecs)
+    add_test(NAME mapping COMMAND mapping_test)
+    set_tests_properties(mapping PROPERTIES TIMEOUT 60)
+endif()
