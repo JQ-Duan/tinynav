@@ -1,0 +1,5 @@
+#pragma once
+
+namespace tinynav::maps {
+inline constexpr char schema[] = R"tnav(@TINYNAV_SQL@)tnav";
+}  // namespace tinynav::maps

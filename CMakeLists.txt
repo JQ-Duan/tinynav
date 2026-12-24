@@ -167,3 +167,5 @@ if(BUILD_TESTING)
     target_link_libraries(propagator_test PRIVATE tinynav_propagation)
     add_test(NAME propagator COMMAND propagator_test)
 endif()
+
+add_subdirectory(maps)

@@ -1,3 +1,9 @@
 /build/
 /build-*/
 /cmake-build-*/
+/tinynav_db/
+/tinynav_db_cpp/
+map.sqlite3
+map.sqlite3-journal
+map.sqlite3-wal
+map.sqlite3-shm
