@@ -206,3 +206,7 @@ endif()
 if(TINYNAV_ENABLE_VIO)
     add_subdirectory(backend)
 endif()
+
+if(TINYNAV_ENABLE_VIO)
+    add_subdirectory(web)
+endif()
