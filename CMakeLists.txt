@@ -159,3 +159,11 @@ if(BUILD_TESTING)
         # It is intentionally not an unconditional CTest on CPU-only machines.
     endif()
 endif()
+
+add_library(tinynav_propagation frontend/imu/propagator.cpp)
+target_link_libraries(tinynav_propagation PUBLIC tinynav_sensor_processing)
+if(BUILD_TESTING)
+    add_executable(propagator_test tests/propagator_test.cpp)
+    target_link_libraries(propagator_test PRIVATE tinynav_propagation)
+    add_test(NAME propagator COMMAND propagator_test)
+endif()
