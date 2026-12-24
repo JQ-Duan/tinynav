@@ -226,31 +226,40 @@ void DataPreparer::clear_calibration() {
 }
 
 PreparationResult DataPreparer::prepare(const SynchronizedFrame& input) const {
+    return convert(input, false);
+}
+
+PreparationResult DataPreparer::prepare_stereo(const SynchronizedFrame& input) const {
+    return convert(input, true);
+}
+
+PreparationResult DataPreparer::convert(const SynchronizedFrame& input, bool stereo) const {
     if (!calibration_) {
         return failure(PreparationStatus::CalibrationMissing, "Stereo calibration is not available");
     }
-    if (!input.left || !input.right || !input.depth) {
+    if (!input.left || !input.right || (!stereo && !input.depth)) {
         return failure(PreparationStatus::InvalidFrame, "A camera image is missing");
     }
     const auto& left = *input.left;
     const auto& right = *input.right;
-    const auto& depth = *input.depth;
+    const auto* depth = stereo ? nullptr : input.depth.get();
     const auto left_channels = image_channels(left.encoding);
     const auto right_channels = image_channels(right.encoding);
     if (left_channels == 0 || right_channels == 0) {
         return failure(PreparationStatus::UnsupportedImageEncoding,
                        "Expected 8-bit mono, RGB, BGR, RGBA, or BGRA images");
     }
-    if (depth.encoding != "32FC1" && depth.encoding != "16UC1") {
+    if (depth && depth->encoding != "32FC1" && depth->encoding != "16UC1") {
         return failure(PreparationStatus::UnsupportedDepthEncoding,
                        "Expected 32FC1 or 16UC1 depth");
     }
     if (!valid_layout(left, left_channels) || !valid_layout(right, right_channels) ||
-        !valid_layout(depth, depth.encoding == "32FC1" ? 4 : 2) ||
+        (depth && !valid_layout(*depth, depth->encoding == "32FC1" ? 4 : 2)) ||
         sensor_timestamp_ns(left.header.stamp) != input.timestamp_ns) {
         return failure(PreparationStatus::InvalidFrame, "Invalid image layout or frame timestamp");
     }
-    for (const auto* image : {&left, &right, &depth}) {
+    for (const auto* image : {&left, &right, depth}) {
+        if (!image) continue;
         if (image->width != calibration_->width || image->height != calibration_->height) {
             return failure(PreparationStatus::InvalidCalibration,
                            "Image dimensions do not match the stereo calibration");
@@ -264,7 +273,7 @@ PreparationResult DataPreparer::prepare(const SynchronizedFrame& input) const {
                        "Image coordinate frame does not match its CameraInfo");
     }
     double depth_scale = config_.float_depth_scale;
-    if (depth.encoding == "16UC1") {
+    if (depth && depth->encoding == "16UC1") {
         if (!config_.integer_depth_scale) {
             return failure(PreparationStatus::MissingDepthScale,
                            "16UC1 depth requires an explicit meters-per-unit scale");
@@ -276,7 +285,7 @@ PreparationResult DataPreparer::prepare(const SynchronizedFrame& input) const {
     output.id = input.id;
     output.timestamp_ns = input.timestamp_ns;
     output.right_timestamp_ns = sensor_timestamp_ns(right.header.stamp);
-    output.depth_timestamp_ns = sensor_timestamp_ns(depth.header.stamp);
+    if (depth) output.depth_timestamp_ns = sensor_timestamp_ns(depth->header.stamp);
     output.first_frame = input.first_frame;
     output.calibration = *calibration_;
     if (!prepare_imu(input, output)) {
@@ -285,7 +294,7 @@ PreparationResult DataPreparer::prepare(const SynchronizedFrame& input) const {
     }
     output.left_gray = grayscale(left, left_channels);
     output.right_gray = grayscale(right, right_channels);
-    convert_depth(depth, depth_scale, output);
+    if (depth) convert_depth(*depth, depth_scale, output);
     return {PreparationStatus::Ready, std::move(output), {}};
 }
 

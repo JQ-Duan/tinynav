@@ -231,7 +231,7 @@ public:
         auto& images = pipe.images();
         while (input_.try_pop_left_image(msg)) images.push_left(msg);
         while (input_.try_pop_right_image(msg)) images.push_right(msg);
-        while (input_.try_pop_depth(msg)) images.push_depth(msg);
+        while (input_.try_pop_depth(msg)) if (pipe.requires_depth()) images.push_depth(msg);
         pipe.drain();
     }
 

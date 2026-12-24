@@ -1,4 +1,5 @@
 #include "frontend/pipeline.hpp"
+#include "frontend/sensors/stereo.hpp"
 
 #include <opencv2/features2d.hpp>
 #ifdef TINYNAV_TENSORRT
@@ -11,13 +12,18 @@ namespace tinynav::frontend {
 
 struct Pipeline::Vision {
     cv::Ptr<cv::ORB> orb;
-    std::unique_ptr<infrastructure::InferenceSession> point_session, glue_session;
+    std::unique_ptr<infrastructure::InferenceSession> point_session, glue_session, stereo_session;
     std::unique_ptr<FeatureExtractor> extractor;
     std::unique_ptr<FeatureMatcher> matcher;
     std::unique_ptr<VisualFrontend> frontend;
     GeometryChecker geometry;
 
     explicit Vision(const PipelineConfig& config) {
+        if (config.assembler.require_depth != config.retinify.empty())
+            throw std::invalid_argument("Specify either registered depth or Retinify");
+#ifndef TINYNAV_TENSORRT
+        if (!config.retinify.empty()) throw std::invalid_argument("Retinify requires TensorRT");
+#endif
         if (config.cpu_orb) {
             orb = cv::ORB::create(900, 1.2f, 8, 16, 0, 2, cv::ORB::HARRIS_SCORE, 31, 7);
             return;
@@ -137,7 +143,7 @@ void Pipeline::process(const SynchronizedFrame& synced) {
         ++counters_.skipped;
         return;
     }
-    auto prepared = preparer_.prepare(synced);
+    auto prepared = requires_depth() ? preparer_.prepare(synced) : preparer_.prepare_stereo(synced);
     if (!prepared.frame) {
         frames_.discard_frame(synced.id);
         counters_.last_error = prepared.detail;
@@ -154,6 +160,17 @@ void Pipeline::process(const SynchronizedFrame& synced) {
         }
     }
     auto& frame = *prepared.frame;
+#ifdef TINYNAV_TENSORRT
+    if (!requires_depth()) {
+        if (!vision_->stereo_session) {
+            const auto size = retinify_size(frame.left_gray.size());
+            std::vector<std::int64_t> dims{1,size.height,size.width,1};
+            vision_->stereo_session = std::make_unique<infrastructure::TensorRtSession>(
+                config_.retinify, std::vector<infrastructure::TensorSpec>{{"left",dims},{"right",dims}});
+        }
+        retinify_depth(*vision_->stereo_session, frame);
+    }
+#endif
     auto visual = vision_->process(frame, vio_.reference_features());
     if (visual.status == VisualStatus::ExtractionFailed || visual.status == VisualStatus::MatchingFailed)
         throw std::runtime_error("Visual model failed: " + visual.detail);

@@ -8,11 +8,12 @@
 namespace tinynav::infrastructure {
 
 // Loads an engine compatible with the installed TensorRT runtime and GPU.
-// Uses profile 0 and its maximum input shapes, matching the original wrapper.
+// Uses profile 0 and maximum shapes unless explicit shapes are supplied.
 // Only linear device tensors are supported; no implicit device/format fallback.
 class TensorRtSession final : public InferenceSession {
 public:
-    explicit TensorRtSession(const std::string& engine_path);
+    explicit TensorRtSession(const std::string& engine_path,
+                             const std::vector<TensorSpec>& shapes = {});
     ~TensorRtSession() override;
     TensorRtSession(const TensorRtSession&) = delete;
     TensorRtSession& operator=(const TensorRtSession&) = delete;

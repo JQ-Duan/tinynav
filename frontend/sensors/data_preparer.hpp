@@ -89,8 +89,11 @@ public:
     // Does not commit/discard the assembler candidate. Commit only after this
     // returns Ready and the downstream consumer accepts the result.
     PreparationResult prepare(const SynchronizedFrame& frame) const;
+    // Caller computes aligned depth after the rectified image conversion.
+    PreparationResult prepare_stereo(const SynchronizedFrame& frame) const;
 
 private:
+    PreparationResult convert(const SynchronizedFrame& frame, bool stereo) const;
     const DataPreparerConfig config_;
     std::optional<StereoCalibration> calibration_;
 };

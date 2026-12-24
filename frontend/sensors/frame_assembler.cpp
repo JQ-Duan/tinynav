@@ -75,7 +75,7 @@ void FrameAssembler::discard_early(std::deque<QueuedImage>& queue,
 void FrameAssembler::remove_matched_images() {
     left_images_.pop_front();
     right_images_.pop_front();
-    depth_images_.pop_front();
+    if (config_.require_depth) depth_images_.pop_front();
 }
 
 FrameAssemblyResult FrameAssembler::peek_frame() {
@@ -89,12 +89,12 @@ FrameAssemblyResult FrameAssembler::peek_frame() {
         }
         const auto stamp = left_images_.front().timestamp_ns;
         discard_early(right_images_, stamp);
-        discard_early(depth_images_, stamp);
-        if (right_images_.empty() || depth_images_.empty()) {
+        if (config_.require_depth) discard_early(depth_images_, stamp);
+        if (right_images_.empty() || (config_.require_depth && depth_images_.empty())) {
             return {};
         }
         if (too_late(right_images_.front().timestamp_ns, stamp) ||
-            too_late(depth_images_.front().timestamp_ns, stamp)) {
+            (config_.require_depth && too_late(depth_images_.front().timestamp_ns, stamp))) {
             left_images_.pop_front();
             ++statistics_.unmatched_images;
             continue;
@@ -106,7 +106,7 @@ FrameAssemblyResult FrameAssembler::peek_frame() {
         }
         candidate_ = CameraCandidate{stamp, left_images_.front().message,
                                      right_images_.front().message,
-                                     depth_images_.front().message};
+                                     config_.require_depth ? depth_images_.front().message : nullptr};
         remove_matched_images();
     }
 

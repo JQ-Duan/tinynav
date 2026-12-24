@@ -36,6 +36,7 @@ void replay(frontend::Pipeline& pipe, const std::string& directory, Progress pro
     std::map<std::string, std::string> required{
         {left,"Image"}, {right,"Image"}, {depth,"Image"}, {info1,"CameraInfo"},
         {info2,"CameraInfo"}, {imu,"Imu"}};
+    if (!pipe.requires_depth()) required.erase(depth);
     rosbag2_storage::StorageFilter filter;
     std::size_t expected = 0;
     for (const auto& topic : reader.get_metadata().topics_with_message_count) {

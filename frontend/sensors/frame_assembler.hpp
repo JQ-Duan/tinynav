@@ -24,6 +24,7 @@ struct SynchronizedFrame {
 struct FrameAssemblerConfig {
     std::size_t queue_capacity{10};
     TimestampNs synchronization_tolerance_ns{0};
+    bool require_depth{true};
 };
 
 enum class FramePushStatus {

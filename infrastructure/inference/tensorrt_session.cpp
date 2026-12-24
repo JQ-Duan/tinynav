@@ -216,7 +216,7 @@ struct TensorRtSession::Impl {
     Stream stream;
     std::vector<TensorSpec> input_specs;
 
-    explicit Impl(const std::string& path) {
+    explicit Impl(const std::string& path, const std::vector<TensorSpec>& shapes) {
         const auto serialized = read_engine(path);
         runtime.reset(nvinfer1::createInferRuntime(logger));
         if (!runtime) throw std::runtime_error("Cannot create TensorRT runtime");
@@ -249,6 +249,16 @@ struct TensorRtSession::Impl {
             bool dynamic = false;
             for (int axis = 0; axis < dims.nbDims; ++axis) dynamic |= dims.d[axis] < 0;
             if (dynamic) dims = engine->getProfileShape(name, 0, nvinfer1::OptProfileSelector::kMAX);
+            for (const auto& spec : shapes) {
+                if (spec.name != name) continue;
+                if (static_cast<int>(spec.shape.size()) != dims.nbDims)
+                    throw std::invalid_argument("Unexpected input rank for " + spec.name);
+                for (int j = 0; j < dims.nbDims; ++j) {
+                    if (spec.shape[j] <= 0 || spec.shape[j] > INT32_MAX)
+                        throw std::invalid_argument("Invalid dimension for " + spec.name);
+                    dims.d[j] = static_cast<int>(spec.shape[j]);
+                }
+            }
             auto shape = shape_of(dims);
             if (!context->setInputShape(name, dims)) {
                 throw std::runtime_error("Cannot set TensorRT input dimensions: " + std::string(name));
@@ -312,8 +322,8 @@ struct TensorRtSession::Impl {
     }
 };
 
-TensorRtSession::TensorRtSession(const std::string& engine_path)
-    : impl_(std::make_unique<Impl>(engine_path)) {}
+TensorRtSession::TensorRtSession(const std::string& engine_path, const std::vector<TensorSpec>& shapes)
+    : impl_(std::make_unique<Impl>(engine_path,shapes)) {}
 
 TensorRtSession::~TensorRtSession() = default;
 

@@ -21,6 +21,7 @@ void help() {
               << "  --enable-motion           allow live commands (requires calibrated extrinsic)\n"
               << "  --model-dir DIR | --orb   TensorRT plans or CPU ORB\n"
               << "  --hz HZ                   visual update limit (default 4)\n"
+              << "  --depth zed|retinify      registered metres or TensorRT stereo\n"
               << "  --integer-depth-scale N   metres per 16UC1 unit\n"
               << "  --extrinsic FILE          4x4 row-major T_imu_camera (metres)\n"
               << "  --legacy-axes             coincident IMU and camera axes\n";
@@ -63,6 +64,11 @@ Options parse(const std::vector<std::string>& args) {
         }
         else if (key == "--orb") p.cpu_orb = true;
         else if (key == "--model-dir") o.models = value();
+        else if (key == "--depth") {
+            const auto& mode = value();
+            if (mode != "zed" && mode != "retinify") throw std::invalid_argument("Invalid depth mode");
+            p.assembler.require_depth = mode == "zed";
+        }
         else if (key == "--integer-depth-scale") p.depth.integer_depth_scale = number(value());
         else if (key == "--hz") {
             auto hz = number(value());
@@ -95,6 +101,8 @@ Options parse(const std::vector<std::string>& args) {
         std::cerr << "Offline replay assuming aligned legacy camera/IMU axes\n";
         p.vio.T_imu_camera = cv::Matx44d::eye();
     }
+    if (!p.assembler.require_depth)
+        p.retinify = (o.models / "retinify_0_1_5_dynamic_aarch64.plan").string();
     p.superpoint = (o.models / "superpoint_fp16_dynamic_aarch64.plan").string();
     p.lightglue = (o.models / "lightglue_trt85_safe_fp16_aarch64.plan").string();
     return o;

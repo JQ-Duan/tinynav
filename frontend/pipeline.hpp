@@ -14,6 +14,7 @@ struct PipelineConfig {
     FrameAssemblerConfig assembler;
     TimestampNs frame_period_ns{250'000'000};
     bool cpu_orb{};
+    std::string retinify;
     std::string superpoint;
     std::string lightglue;
 };
@@ -40,6 +41,7 @@ public:
     void calibration(const sensor_msgs::msg::CameraInfo& left,
                      const sensor_msgs::msg::CameraInfo& right);
     FrameAssembler& images();
+    bool requires_depth() const { return config_.assembler.require_depth; }
     void drain();
     std::vector<FeatureMatch> match(const FeatureSet& reference, const FeatureSet& current);
     const Counters& counters() const;
