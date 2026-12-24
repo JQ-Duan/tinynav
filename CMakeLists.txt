@@ -212,7 +212,6 @@ endif()
 
 if(TINYNAV_ENABLE_VIO)
     add_subdirectory(web)
-    find_package(jsoncpp CONFIG REQUIRED)
     target_sources(tinynav_runtime PRIVATE runtime/live.cpp)
     target_link_libraries(tinynav_runtime tinynav_sensor_receiver tinynav_navigation
         tinynav_web JsonCpp::JsonCpp)
@@ -226,3 +225,11 @@ if(TINYNAV_ENABLE_VIO AND BUILD_TESTING)
         ENVIRONMENT "ROS_DOMAIN_ID=192;ROS_LOCALHOST_ONLY=1")
 endif()
 add_subdirectory(semantics)
+
+if(TINYNAV_ENABLE_VIO)
+    add_subdirectory(platforms)
+endif()
+
+if(TINYNAV_ENABLE_VIO)
+    find_package(jsoncpp CONFIG REQUIRED)
+endif()
