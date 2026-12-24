@@ -5,6 +5,7 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <chrono>
@@ -53,12 +54,22 @@ void fixture(const fs::path& root) {
 
     rclcpp::Node node("tinynav_web_test_source");
     using Image = sensor_msgs::msg::Image;
+    using Info = sensor_msgs::msg::CameraInfo;
     using Imu = sensor_msgs::msg::Imu;
     using String = std_msgs::msg::String;
     using Odom = nav_msgs::msg::Odometry;
     using Mask = nav_msgs::msg::OccupancyGrid;
     auto imu = node.create_publisher<Imu>("/camera/camera/imu", 32);
     auto image = node.create_publisher<Image>("/camera/camera/infra1/image_rect_raw", 5);
+    auto right = node.create_publisher<Image>("/camera/camera/infra2/image_rect_raw", 5);
+    auto depth = node.create_publisher<Image>("/camera/camera/depth/image_rect_raw", 5);
+    auto left_info = node.create_publisher<Info>("/camera/camera/infra1/camera_info", 5);
+    auto right_info = node.create_publisher<Info>("/camera/camera/infra2/camera_info", 5);
+    auto command = node.create_publisher<String>("/service/command", 10);
+    auto state = node.create_subscription<String>("/service/state", 10, [&](String::ConstSharedPtr msg) {
+        std::ofstream(root / "state.tmp") << msg->data;
+        fs::rename(root / "state.tmp", root / "state");
+    });
     auto odometry = node.create_publisher<Odom>("/slam/odometry_visual", 5);
     auto mask = node.create_publisher<Mask>("/planning/obstacle_mask", 5);
     auto height = node.create_publisher<Image>("/planning/height_map", 5);
@@ -68,10 +79,27 @@ void fixture(const fs::path& root) {
     tinynav::web::Server server(config);
     std::cout << "PORT " << server.port() << std::endl;
     pollfd quit{0, POLLIN, 0};
-    for (int tick = 0; rclcpp::ok() && ::poll(&quit, 1, 3) == 0; ++tick) {
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node.get_node_base_interface());
+    int tick = 0;
+    std::string mode = "all";
+    while (rclcpp::ok()) {
+        auto line = std::string{};
+        if (::poll(&quit, 1, 3) != 0) {
+            if (!std::getline(std::cin, line)) break;
+            if (line.rfind("source ", 0) == 0) mode = line.substr(7);
+            else {
+                String message;
+                message.data = line;
+                command->publish(message);
+            }
+        }
+        executor.spin_some();
+        if (mode == "silent") continue;
+        ++tick;
         Imu sample;
         sample.header.stamp = rclcpp::Time(1000000000LL + tick * 4000000LL);
-        imu->publish(sample);
+        if (mode != "missing_imu") imu->publish(sample);
         if (tick % 15) continue;
         Image frame;
         frame.width = frame.step = 32;
@@ -80,6 +108,12 @@ void fixture(const fs::path& root) {
         frame.data.assign(32 * 24, 127);
         frame.header = sample.header;
         image->publish(frame);
+        right->publish(frame);
+        if (mode != "missing_depth") depth->publish(frame);
+        Info info;
+        info.header = sample.header;
+        left_info->publish(info);
+        right_info->publish(info);
         height->publish(frame);
         Mask grid;
         grid.info.width = 3;

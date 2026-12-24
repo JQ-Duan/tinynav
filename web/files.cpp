@@ -146,16 +146,22 @@ bool has_db(const fs::path& dir) {
 }
 
 
-Value files(const fs::path& dir) {
+Value files(const fs::path& dir, const fs::path& excluded, bool bags, bool require_depth) {
     std::vector<Value> entries;
     if (fs::is_symlink(dir)) throw Error(400, "Unexpected symlink");
     for (const auto& f : fs::directory_iterator(dir)) {
         const auto name = f.path().filename().string();
-        if (f.is_symlink() || name.front() == '.' || !f.is_directory()) continue;
+        if (f.path() == excluded || f.is_symlink() || name.front() == '.' || !f.is_directory()) continue;
+        Value e;
+        if (bags) {
+            auto check = inspect_bag(f.path(), require_depth);
+            if (!check.nonempty) continue;
+            e["ready"] = check.ready();
+            e["error"] = check.error;
+        }
         std::uintmax_t size = 0;
         for (const auto& part : fs::recursive_directory_iterator(f.path()))
             if (!part.is_symlink() && part.is_regular_file()) size += part.file_size();
-        Value e;
         e["name"] = name; e["size"] = Json::UInt64(size);
         e["mtime"] = modified(f.path()); e["is_dir"] = true;
         entries.push_back(e);

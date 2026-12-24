@@ -52,8 +52,9 @@ App::App(Config config) : config_(std::move(config)), bridge_(data_) {
             active_ = target;
     }
     for (const auto& bag : fs::directory_iterator(root_ / "rosbags")) {
-        if (bag.path().filename().string()[0] != '.' && has_bag(bag.path()) &&
-            (bag_.empty() || modified(bag.path()) > modified(bag_))) bag_ = bag.path();
+        if (bag.path().filename().string()[0] != '.' &&
+            (bag_.empty() || modified(bag.path()) > modified(bag_)) &&
+            inspect_bag(bag.path(), config_.require_depth).ready()) bag_ = bag.path();
     }
     bridge_.active(false);
     bridge_.paused(false);
@@ -75,9 +76,41 @@ App::~App() {
 void App::tick() {
     std::unique_lock guard(lock_, std::try_to_lock);
     if (!guard.owns_lock()) return;
-    try { update(); }
+    try { update(); service(); }
     catch (const std::exception&) {
         // A ROS shutdown may race the final navigation notification.
+    }
+}
+
+void App::service() {
+    std::vector<std::string> commands;
+    {
+        std::lock_guard guard(data_.lock);
+        commands.swap(data_.commands);
+    }
+    for (const auto& cmd : commands) {
+        try {
+            if (cmd == "realsense_bag_record")
+                recording(recording_.empty() ? "start" : "stop");
+            else if (cmd == "rosbag_build_map")
+                build(Value(Json::objectValue));
+            else if (cmd == "navigation") {
+                // Enable or disable localization, never choose a motion target.
+                if (!recording_.empty() || !building_.empty()) throw Error(409, "Device busy");
+                navigate(enabled_ ? "disable" : "enable", Value(Json::objectValue));
+            }
+            service_error_.clear();
+        } catch (const std::exception& e) {
+            service_error_ = e.what();
+        }
+    }
+    const std::string state = !recording_.empty() ? "realsense_bag_record" :
+                              !building_.empty() ? "rosbag_build_map" :
+                              enabled_ ? "navigation" : "idle";
+    if (!commands.empty() || state != last_state_ || Clock::now() - state_at_ >= std::chrono::seconds(1)) {
+        bridge_.publish_state(state);
+        last_state_ = state;
+        state_at_ = Clock::now();
     }
 }
 
@@ -160,9 +193,12 @@ Value App::status() {
     Value v;
     v["online"] = true;
     v["rawState"] = recording ? "realsense_bag_record" : building ? "rosbag_build_map" :
-                    active_nav_ ? "navigation" : failed ? "error: map build" : "idle";
+                    active_nav_ ? "navigation" : "idle";
     v["bagStatus"] = recording ? "recording" : "idle";
-    v["bagFileReady"] = has_bag(bag_);
+    const auto bag = recording ? BagStatus{} : inspect_bag(bag_, config_.require_depth);
+    v["bagFileReady"] = bag.ready() && bag_error_.empty();
+    v["bagError"] = bag_error_.empty() ? bag.error : bag_error_;
+    v["serviceError"] = service_error_;
     v["mapStatus"] = building ? "building" : failed ? "failed" : has_db(active_) ? "success" : "idle";
     v["mapError"] = failure_;
     v["navStatus"] = active_nav_ ? "navigating" : "idle";
@@ -193,12 +229,19 @@ Value App::recording(const std::string& command) {
         bridge_.record(path);
         recording_ = path;
         failure_.clear();
+        bag_error_.clear();
     } else if (command == "stop") {
         if (recording_.empty()) throw Error(409, "Not recording");
-        auto path = std::move(recording_);
+        bag_ = recording_;
         recording_.clear();
-        bridge_.stop_recording();
-        bag_ = path;
+        try {
+            bridge_.stop_recording();
+            auto check = inspect_bag(bag_, config_.require_depth);
+            if (!check.ready()) throw Error(422, check.error);
+        } catch (const std::exception& e) {
+            bag_error_ = e.what();
+            throw;
+        }
     } else throw Error(404, "Unknown bag operation");
     return ok();
 }
@@ -211,7 +254,11 @@ Value App::build(const Value& request) {
         if (!request["bag_name"].isString()) throw Error(422, "Expected a bag name");
         input = child(root_ / "rosbags", request["bag_name"].asString());
     }
-    if (!has_bag(input)) throw Error(400, "Select a recorded bag");
+    if (input.empty()) throw Error(400, "Select a recorded bag");
+    auto check = inspect_bag(input, config_.require_depth);
+    if (!check.ready()) throw Error(400, check.error);
+    if (input == bag_ && !bag_error_.empty()) throw Error(400, bag_error_);
+    bag_error_.clear();
     if (enabled_) nodes(false);
     auto output = new_path(root_ / "maps", "map");
     {
@@ -329,7 +376,8 @@ Response App::route(const std::string& method, const std::vector<std::string>& p
         else throw Error(404, "Unknown nav request");
     } else if (a == "files" && (b == "bags" || b == "maps")) {
         auto dir = root_ / (b == "maps" ? "maps" : "rosbags");
-        if (get && p.size() == 2) out = files(dir);
+        if (get && p.size() == 2)
+            out = files(dir, b == "bags" ? recording_ : building_, b == "bags", config_.require_depth);
         else if (del && p.size() == 3) {
             auto path = child(dir, p[2]);
             if (!building_.empty() || !recording_.empty() || active_nav_) throw Error(409, "Device busy");
@@ -344,7 +392,10 @@ Response App::route(const std::string& method, const std::vector<std::string>& p
             if (path == active_) {
                 active_.clear();
             }
-            if (path == bag_) bag_.clear();
+            if (path == bag_) {
+                bag_.clear();
+                bag_error_.clear();
+            }
             out = ok(); out["deleted"] = p[2];
         } else throw Error(404, "Unknown file request");
     } else if (a == "map" && p.size() == 2 && b == "build" && post) out = build(body);

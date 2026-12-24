@@ -14,6 +14,7 @@ struct Config {
     // Synchronous builder, invoked on a dedicated worker. Throw on failure.
     std::function<void(const std::string&, const std::string&)> build;
     std::string initial_map;
+    bool require_depth{true};  // False when replay computes depth from stereo.
 };
 
 // Requires a running rclcpp context. Shut the server down before rclcpp.

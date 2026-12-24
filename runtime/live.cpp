@@ -255,6 +255,7 @@ void spin(const Options& o) {
         config.address = o.address;
         config.port = o.port;
         config.enable_motion = o.motion;
+        config.require_depth = o.pipeline.assembler.require_depth;
         config.build = [node,o](const auto& path,const auto& target) {
             auto options = o;
             options.bag = path;

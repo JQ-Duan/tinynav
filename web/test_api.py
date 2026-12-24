@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def test_server(root, port):
+def test_server(root, port, commands):
     addr = ("127.0.0.1", port)
 
     def request(path, body=None, status=200, method=None, headers=None):
@@ -29,6 +29,21 @@ def test_server(root, port):
             return data
         finally:
             client.close()
+
+    def signal(line):
+        commands.write(line + "\n")
+        commands.flush()
+
+    def wait_for(predicate, label):
+        end = time.monotonic() + 4
+        while not predicate():
+            if time.monotonic() > end:
+                raise AssertionError(label)
+            time.sleep(.03)
+
+    def wait_state(expected):
+        file = root / "state"
+        wait_for(lambda: file.exists() and file.read_text() == expected, expected)
 
     def stream(path, predicate=bool, binary=False):
         with socket.create_connection(addr, timeout=4) as sock, sock.makefile("rb") as reader:
@@ -114,19 +129,59 @@ def test_server(root, port):
     request("/poi/1", method="DELETE")
     assert request("/map/pois")["pois"] == []
     request("/map/build", {}, 400)
-    request("/bag/start", {})
+    wait_state("idle")
+    signal("navigation")
+    wait_state("navigation")
+    assert request("/nav/status")["navNodesRunning"] and not request("/nav/status")["navActive"]
+    signal("navigation")
+    wait_state("idle")
+    assert not request("/nav/status")["navNodesRunning"]
+    (root / "rosbags/empty").mkdir()
+    assert not request("/files/bags")["files"]
+    for mode, expected in (("silent", "messages"), ("missing_imu", "/imu"),
+                           ("missing_depth", "/depth/image_rect_raw")):
+        signal("source " + mode)
+        time.sleep(.1)
+        request("/bag/start", {})
+        time.sleep(.7)
+        assert not request("/files/bags")["files"]
+        stopped = request("/bag/stop", {}, 422)
+        status = request("/bag/status")
+        assert not status["bagFileReady"] and expected in status["bagError"], (mode, status)
+        assert stopped["detail"] == status["bagError"]
+        assert expected in request("/map/build", {}, 400)["detail"]
+        files = request("/files/bags")["files"]
+        if mode == "silent":
+            assert not files
+        else:
+            assert len(files) == 1 and not files[0]["ready"] and expected in files[0]["error"]
+            request("/files/bags/" + files[0]["name"], method="DELETE")
+    signal("source all")
+    time.sleep(.1)
+    signal("realsense_bag_record")
+    wait_state("realsense_bag_record")
+    assert not request("/files/bags")["files"]
+    assert not request("/bag/status")["bagFileReady"]
     request("/bag/start", {}, 409)
     assert request("/bag/status")["status"] == "recording"
     time.sleep(2)
-    request("/bag/stop", {})
+    signal("realsense_bag_record")
+    wait_state("idle")
     assert request("/device/status")["bagFileReady"]
-    name = request("/files/bags")["files"][0]["name"]
+    listed = request("/files/bags")["files"]
+    assert len(listed) == 1 and listed[0]["ready"]
+    name = listed[0]["name"]
     bag = root / "rosbags" / name
     report = json.loads((bag / "imu_quality.json").read_text())
     assert report["samples"] > 0, report
     with sqlite3.connect(next(bag.glob("*.db3"))) as db:
         assert db.execute("SELECT count(*) FROM messages").fetchone()[0] > report["samples"]
     request("/map/build", {"bag_name": "../bad"}, 400)
+    (bag / "metadata.yaml").rename(bag / "metadata.hidden")
+    assert not request("/device/status")["bagFileReady"]
+    assert "metadata" in request("/map/build", {}, 400)["detail"]
+    (bag / "metadata.hidden").rename(bag / "metadata.yaml")
+    assert request("/device/status")["bagFileReady"]
     new = request("/map/build", {"bag_name": name})["map_name"]
     request("/bag/start", {}, 409)
     assert request("/device/status")["mapStatus"] == "building"
@@ -139,10 +194,19 @@ def test_server(root, port):
     failed = request("/device/status")
     assert failed["mapStatus"] == "failed" and failed["mapError"] == "Simulated failure"
     assert (root / "map").resolve() == root / "maps" / new
+    assert failed["rawState"] == "idle"
+    (bag / "simulate_failure").unlink()
+    signal("rosbag_build_map")
+    wait_state("rosbag_build_map")
+    wait_state("idle")
+    assert request("/device/status")["mapStatus"] == "success"
+    retry = (root / "map").resolve().name
+    assert retry != new
     request("/files/maps/" + new, method="DELETE")
+    request("/files/maps/" + retry, method="DELETE")
     request("/files/bags/" + name, method="DELETE")
     assert request("/files/bags")["files"] == []
-    assert len(list((root / "trash").iterdir())) == 2
+    assert len(list((root / "trash").iterdir())) == 5
     assert not (root / "map").is_symlink()
     stalled = socket.create_connection(addr, timeout=4)
     stalled.sendall(b"GET /device/status HTTP/1.1\r\n")
@@ -157,7 +221,7 @@ if __name__ == "__main__":
         try:
             for line in server.stdout:
                 if line.startswith("PORT "):
-                    stalled = test_server(Path(tempdir), int(line.split()[1]))
+                    stalled = test_server(Path(tempdir), int(line.split()[1]), server.stdin)
                     break
             else:
                 raise AssertionError("Server failed to start")

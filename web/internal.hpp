@@ -34,6 +34,7 @@ double number(const Value& v);
 struct Telemetry {
     std::mutex lock;
     Value planning, pose, progress, battery, nav;
+    std::vector<std::string> commands;
     Clock::time_point last_pose{}, last_plan{};
     std::uint64_t completed{};
     double percent{};
@@ -52,6 +53,7 @@ public:
     explicit Bridge(Telemetry& state);
     ~Bridge();
     void map(const fs::path& dir);
+    void publish_state(const std::string& state);
     void goals(const Value& pois);
     void active(bool value);
     void paused(bool value);
@@ -72,8 +74,13 @@ Value sysinfo(const fs::path& root);
 double modified(const fs::path& file);
 fs::path child(const fs::path& dir, const std::string& name);
 bool has_db(const fs::path& dir);
-bool has_bag(const fs::path& dir);
-Value files(const fs::path& dir);
+struct BagStatus {
+    bool nonempty{};
+    std::string error;
+    bool ready() const { return nonempty && error.empty(); }
+};
+BagStatus inspect_bag(const fs::path& dir, bool require_depth);
+Value files(const fs::path& dir, const fs::path& excluded, bool bags, bool require_depth);
 Value read_pois(const fs::path& dir);
 Response map_request(const fs::path& dir, bool named, bool image);
 Value edit_poi(const fs::path& dir, bool snap, const Value& body, const std::string& remove_id);
@@ -92,6 +99,7 @@ public:
     void release(const void* owner);
 private:
     void update();
+    void service();
     void clear_goal(bool completed = false);
     void nodes(bool enabled);
     void select(const fs::path& map);
@@ -104,7 +112,8 @@ private:
     Bridge bridge_;
     std::mutex lock_;
     fs::path root_, active_, bag_, recording_, building_;
-    std::string mode_, failure_;
+    std::string mode_, failure_, bag_error_, service_error_, last_state_;
+    Clock::time_point state_at_{};
     bool enabled_{}, paused_{}, active_nav_{};
     std::uint64_t completed_{};
     Value pending_;

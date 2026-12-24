@@ -187,6 +187,7 @@ struct Bridge::Impl {
     rclcpp::Publisher<Bool>::SharedPtr paused = node.create_publisher<Bool>("/nav/paused", sticky);
     rclcpp::Publisher<String>::SharedPtr map = node.create_publisher<String>("/tinynav/map_path", sticky);
     rclcpp::Publisher<String>::SharedPtr goals = node.create_publisher<String>("/mapping/cmd_pois", 10);
+    rclcpp::Publisher<String>::SharedPtr service = node.create_publisher<String>("/service/state", 10);
     rclcpp::Publisher<String>::SharedPtr action = node.create_publisher<String>("/service/command", 10);
     rclcpp::Publisher<Twist>::SharedPtr velocity = node.create_publisher<Twist>("/cmd_vel", 10);
     rclcpp::Publisher<Odom>::SharedPtr manual = node.create_publisher<Odom>("/control/target_pose", 10);
@@ -212,6 +213,18 @@ struct Bridge::Impl {
         }
     }
     explicit Impl(Telemetry& data) : state(data) {
+        watch<String>("/service/command", [this](const auto& msg) {
+            // This topic also carries robot actions. Only accept the manager's
+            // three lifecycle commands. The HTTP dispatcher owns all state.
+            auto cmd = msg.data;
+            const auto start = cmd.find_first_not_of(" \t\n\r");
+            if (start == std::string::npos) return;
+            cmd = cmd.substr(start, cmd.find_last_not_of(" \t\n\r") - start + 1);
+            if (cmd != "realsense_bag_record" && cmd != "rosbag_build_map" && cmd != "navigation")
+                return;
+            std::lock_guard guard(state.lock);
+            if (state.commands.size() < 10) state.commands.push_back(std::move(cmd));
+        }, rclcpp::QoS(10));
         watch<Float>("/mapping/percent", [this](const auto& msg) {
             if (!std::isfinite(msg.data)) return;
             std::lock_guard guard(state.lock);
@@ -338,6 +351,7 @@ void Bridge::map(const fs::path& dir) {
     impl_->transform = {1.,0.,0.,0.,1.,0.};
     send(impl_->map, dir.string());
 }
+void Bridge::publish_state(const std::string& state) { send(impl_->service, state); }
 void Bridge::goals(const Value& pois) { send(impl_->goals, encode(pois)); }
 void Bridge::active(bool value) { send(impl_->active, value); }
 void Bridge::paused(bool value) { send(impl_->paused, value); }

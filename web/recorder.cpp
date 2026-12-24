@@ -2,6 +2,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <rosbag2_cpp/writer.hpp>
+#include <rosbag2_storage/metadata_io.hpp>
 #include <sqlite3.h>
 #include <fstream>
 #include <set>
@@ -75,20 +76,73 @@ const std::set<std::string> topics_to_record{
 };
 }  // namespace
 
-bool has_bag(const fs::path& dir) {
-    if (dir.empty() || fs::is_symlink(dir) || !fs::is_directory(dir)) return false;
-    bool found = false;
-    for (const auto& entry : fs::directory_iterator(dir)) {
-        if (entry.is_symlink()) return false;
-        if (!entry.is_regular_file() || entry.path().extension() != ".db3") continue;
-        try {
-            auto db = open_db(entry.path());
-            auto rows = query(db, "SELECT 1 FROM messages m JOIN topics t ON m.topic_id=t.id LIMIT 1");
-            if (sqlite3_step(rows.get()) != SQLITE_ROW) return false;
-            found = true;
-        } catch (const Error&) { return false; }
+BagStatus inspect_bag(const fs::path& dir, bool require_depth) {
+    if (dir.empty()) return {};
+    try {
+        if (fs::is_symlink(dir) || !fs::is_directory(dir))
+            return {false, "Missing bag directory"};
+        auto file = dir / "metadata.yaml";
+        if (!fs::is_regular_file(fs::symlink_status(file)) || fs::file_size(file) > (8 << 20))
+            return {false, "Missing or invalid bag metadata.yaml"};
+        const auto meta = rosbag2_storage::MetadataIo().read_metadata(dir.string());
+        if (meta.storage_identifier != "sqlite3" || meta.relative_file_paths.empty())
+            return {false, "Expected a rosbag2 SQLite directory"};
+        if (meta.message_count == 0) return {false, "No recorded messages"};
+
+        // Match runtime/replay.cpp. Camera depth is optional for Retinify.
+        const std::string camera = "/camera/camera/";
+        std::map<std::string, std::string> required{
+            {camera + "imu", "sensor_msgs/msg/Imu"},
+            {camera + "infra1/image_rect_raw", "sensor_msgs/msg/Image"},
+            {camera + "infra2/image_rect_raw", "sensor_msgs/msg/Image"},
+            {camera + "infra1/camera_info", "sensor_msgs/msg/CameraInfo"},
+            {camera + "infra2/camera_info", "sensor_msgs/msg/CameraInfo"}};
+        if (require_depth) required[camera + "depth/image_rect_raw"] = "sensor_msgs/msg/Image";
+
+        auto declared = required;
+        for (const auto& topic : meta.topics_with_message_count) {
+            const auto& t = topic.topic_metadata;
+            auto it = declared.find(t.name);
+            if (it != declared.end() && topic.message_count && t.type == it->second &&
+                t.serialization_format == "cdr") declared.erase(it);
+        }
+        bool found = false;
+        for (const auto& part : meta.relative_file_paths) {
+            const fs::path path = child(dir, part);
+            if (path.extension() != ".db3" || !fs::is_regular_file(path))
+                return {false, "Missing SQLite recording file"};
+            auto db = open_db(path);
+            // Stop at the first sample of each required topic. Never load image blobs.
+            auto rows = query(db, "SELECT t.name,t.type,t.serialization_format FROM messages m "
+                                  "JOIN topics t ON m.topic_id=t.id WHERE length(m.data)>4");
+            while (!required.empty()) {
+                int code = sqlite3_step(rows.get());
+                if (code == SQLITE_DONE) break;
+                if (code != SQLITE_ROW) throw Error(422, "Cannot inspect rosbag messages");
+                found = true;
+                if (!declared.empty()) break;
+                auto field = [&](int i) -> std::string {
+                    const auto* str = sqlite3_column_text(rows.get(), i);
+                    return str ? reinterpret_cast<const char*>(str) : "";
+                };
+                auto it = required.find(field(0));
+                if (it != required.end() && field(1) == it->second && field(2) == "cdr")
+                    required.erase(it);
+            }
+        }
+        if (!found) return {false, "No readable messages recorded"};
+        const auto& missing = declared.empty() ? required : declared;
+        if (!missing.empty()) {
+            std::string detail = "Missing or invalid mapping topics";
+            for (const auto& topic : missing) detail += " " + topic.first;
+            return {true, detail};
+        }
+        return {true, {}};
+    } catch (const Error& e) {
+        return {false, e.what()};
+    } catch (const std::exception&) {
+        return {false, "Invalid or unreadable bag metadata"};
     }
-    return found;
 }
 
 class Recorder {
@@ -153,9 +207,9 @@ public:
     void stop() {
         finish();
         if (!error_.empty()) throw Error(500, "Recording failed: " + error_);
-        if (!has_bag(path_)) throw Error(422, "No readable messages recorded");
+        if (fs::is_symlink(path_)) throw Error(400, "Invalid recording directory");
         for (const auto& file : fs::directory_iterator(path_)) {
-            if (file.path().extension() != ".db3") continue;
+            if (file.is_symlink() || file.path().extension() != ".db3") continue;
             auto report = encode(imu_report(file.path()));
             if (fs::is_symlink(path_ / "imu_quality.json") ||
                 !(std::ofstream(path_ / "imu_quality.json") << report))
