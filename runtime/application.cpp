@@ -1,5 +1,5 @@
 #include "runtime/application.hpp"
-#include "runtime/replay.hpp"
+#include "runtime/session.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -10,14 +10,9 @@ namespace tinynav::runtime {
 namespace {
 namespace fs = std::filesystem;
 
-struct Options {
-    frontend::PipelineConfig pipeline;
-    fs::path models{"models"};
-    std::string command, bag, csv;
-};
-
 void help() {
-    std::cout << "tinynav replay --bag DIR [--csv NEW_FILE]\n"
+    std::cout << "tinynav replay --bag DIR [--csv NEW_FILE] [--map DIR]\n"
+              << "tinynav map --bag DIR --output NEW_DIR\n"
               << "  --model-dir DIR | --orb   TensorRT plans or CPU ORB\n"
               << "  --hz HZ                   visual update limit (default 4)\n"
               << "  --integer-depth-scale N   metres per 16UC1 unit\n"
@@ -35,7 +30,7 @@ double number(const std::string& s) {
 Options parse(const std::vector<std::string>& args) {
     Options o;
     o.command = args.at(1);
-    if (o.command != "replay") throw std::invalid_argument("Unknown command " + o.command);
+    if (o.command != "replay" && o.command != "map") throw std::invalid_argument("Unknown command " + o.command);
     auto& p = o.pipeline;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto& key = args.at(i);
@@ -44,6 +39,8 @@ Options parse(const std::vector<std::string>& args) {
             return args[i];
         };
         if (key == "--bag") o.bag = value();
+        else if (key == "--map") o.map = value();
+        else if (key == "--output") o.output = value();
         else if (key == "--csv") o.csv = value();
         else if (key == "--orb") p.cpu_orb = true;
         else if (key == "--model-dir") o.models = value();
@@ -66,6 +63,8 @@ Options parse(const std::vector<std::string>& args) {
         } else throw std::invalid_argument("Unknown option " + key);
     }
     if (o.bag.empty()) throw std::invalid_argument("--bag DIR required");
+    if ((o.command == "map") != !o.output.empty() || (o.command == "map" && !o.map.empty()))
+        throw std::invalid_argument("map requires --output NEW_DIR and cannot use --map");
     if (!p.vio.T_imu_camera) {
         std::cerr << "Offline replay assuming aligned legacy camera/IMU axes\n";
         p.vio.T_imu_camera = cv::Matx44d::eye();
@@ -75,8 +74,14 @@ Options parse(const std::vector<std::string>& args) {
     return o;
 }
 
-int process_bag(const Options& o) {
-    frontend::Pipeline pipe(o.pipeline);
+}  // namespace
+
+int process_bag(const Options& o, Progress progress) {
+    Session session(o);
+    auto& pipe = session.pipeline;
+    std::unique_ptr<mapping::Builder> builder;
+    if (!o.output.empty()) builder = std::make_unique<mapping::Builder>(o.output, session.mapping_config());
+    if (!o.map.empty()) session.select(o.map);
     std::ofstream csv;
     if (!o.csv.empty()) {
         if (fs::exists(fs::symlink_status(o.csv))) throw std::invalid_argument("CSV already exists");
@@ -87,9 +92,17 @@ int process_bag(const Options& o) {
         csv << '\n' << std::setprecision(17);
     }
     int predictions = 0;
-    pipe.odometry = [&](const frontend::Prediction&) { ++predictions; };
+    pipe.odometry = [&](const frontend::Prediction& p) {
+        ++predictions;
+        const auto& extrinsic = o.pipeline.vio.T_imu_camera.value();
+        if (builder) builder->odometry(p.state.timestamp_ns, p.state.T_world_imu * extrinsic,
+                                       camera_velocity(p,extrinsic));
+    };
     pipe.frame_ready = [&](const frontend::Output& output) {
         const auto& v = output.estimate;
+        if (builder && v.keyframe_selected)
+            builder->add(keyframe(output), output.frame.left_gray, output.frame.calibration.baseline_m);
+        session.locate(output);
         if (csv.is_open()) {
             csv << output.frame.timestamp_ns << ',' << (v.status != frontend::VioStatus::ImuOnly)
                 << ',' << v.keyframe_selected;
@@ -97,16 +110,18 @@ int process_bag(const Options& o) {
             csv << '\n';
         }
     };
-    replay(pipe, o.bag);
+    replay(pipe, o.bag, [&](float pct) { if (progress) progress(pct * .9f); });
     if (csv.is_open()) csv.close();
     const auto& c = pipe.counters();
     std::cout << "images=" << c.images << " skipped=" << c.skipped << " initializing=" << c.waiting
               << " rejected=" << c.rejected << " tracking=" << c.tracking << " imu_only=" << c.degraded
-              << " keyframes=" << c.keyframes << " predictions=" << predictions << '\n';
+              << " keyframes=" << c.keyframes << " predictions=" << predictions << " fixes=" << session.fixes() << '\n';
     if (!c.last_error.empty()) std::cerr << "Last diagnostic: " << c.last_error << '\n';
-    return c.tracking > 1 ? 0 : 2;
+    if (c.tracking < 2 || (!o.map.empty() && !session.fixes())) return 2;
+    if (builder) builder->finish();
+    if (progress) progress(100.f);
+    return 0;
 }
-}  // namespace
 
 int run(const std::vector<std::string>& args) {
     if (args.size() < 2 || args.at(1) == "--help") { help(); return 0; }
