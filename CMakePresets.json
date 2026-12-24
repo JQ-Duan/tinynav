@@ -1,0 +1,72 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "runtime",
+      "displayName": "ROS 2 with VIO, mapping, navigation and Web",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build-runtime",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/build-deps/gtsam-4.2",
+        "Python3_EXECUTABLE": "/usr/bin/python3",
+        "TINYNAV_ENABLE_VIO": true,
+        "BUILD_TESTING": true
+      },
+      "environment": {
+        "LD_LIBRARY_PATH": "${sourceDir}/build-deps/gtsam-4.2/lib:$penv{LD_LIBRARY_PATH}"
+      }
+    },
+    {
+      "name": "jetson",
+      "displayName": "ZED and TensorRT runtime",
+      "inherits": "runtime",
+      "binaryDir": "${sourceDir}/build-jetson",
+      "cacheVariables": {
+        "TINYNAV_ENABLE_TENSORRT": true,
+        "TINYNAV_ENABLE_ZED": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "runtime",
+      "configurePreset": "runtime",
+      "jobs": 2
+    },
+    {
+      "name": "jetson",
+      "configurePreset": "jetson",
+      "jobs": 2
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "runtime",
+      "configurePreset": "runtime",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "ROS_LOCALHOST_ONLY": "1",
+        "ROS_LOG_DIR": "${sourceDir}/build-runtime/test-logs"
+      }
+    },
+    {
+      "name": "jetson",
+      "configurePreset": "jetson",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "ROS_LOCALHOST_ONLY": "1",
+        "ROS_LOG_DIR": "${sourceDir}/build-jetson/test-logs"
+      }
+    }
+  ]
+}
