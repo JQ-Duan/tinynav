@@ -59,10 +59,18 @@ def check(program, root):
         while not all(p.get_subscription_count() for p in [gyro, *ci, *images]):
             assert time.monotonic() - start < 8 and child.poll() is None
             rclpy.spin_once(n, timeout_sec=0.02)
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-        conn.request("GET", "/device/status")
-        assert not json.loads(conn.getresponse().read())["motionEnabled"]
-        conn.close()
+        # DDS discovery and HTTP listen readiness are independent.
+        while True:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            try:
+                conn.request("GET", "/device/status")
+                assert not json.loads(conn.getresponse().read())["motionEnabled"]
+                break
+            except ConnectionRefusedError:
+                assert child.poll() is None and time.monotonic() - start < 8
+                time.sleep(0.02)
+            finally:
+                conn.close()
         stamp = n.get_clock().now().nanoseconds
         start = time.monotonic()
         for i in range(551):
