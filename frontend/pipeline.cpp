@@ -19,7 +19,7 @@ struct Pipeline::Vision {
 
     explicit Vision(const PipelineConfig& config) {
         if (config.cpu_orb) {
-            orb = cv::ORB::create(512);
+            orb = cv::ORB::create(900, 1.2f, 8, 16, 0, 2, cv::ORB::HARRIS_SCORE, 31, 7);
             return;
         }
 #ifdef TINYNAV_TENSORRT
@@ -49,7 +49,7 @@ struct Pipeline::Vision {
         cv::BFMatcher(cv::NORM_HAMMING, true).match(first, second, raw);
         std::vector<FeatureMatch> out;
         for (auto m : raw) {
-            if (m.distance <= 64 && a.valid.at(m.queryIdx) && b.valid.at(m.trainIdx))
+            if (m.distance <= 48 && a.valid.at(m.queryIdx) && b.valid.at(m.trainIdx))
                 out.push_back({static_cast<std::size_t>(m.queryIdx), static_cast<std::size_t>(m.trainIdx),
                                1.f - m.distance / 256.f});
         }
