@@ -202,3 +202,7 @@ if(TINYNAV_ENABLE_VIO)
         target_compile_definitions(tinynav_runtime PRIVATE TINYNAV_TENSORRT)
     endif()
 endif()
+
+if(TINYNAV_ENABLE_VIO)
+    add_subdirectory(backend)
+endif()
