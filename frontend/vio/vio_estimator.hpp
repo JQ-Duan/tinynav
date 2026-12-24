@@ -46,6 +46,7 @@ private:
     std::vector<PreparedImuSample> pending_imu_;
     std::string imu_frame_id_;
     std::size_t consecutive_losses_{};
+    std::optional<NavState> last_visual_;
 };
 
 }  // namespace tinynav::frontend

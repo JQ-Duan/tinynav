@@ -116,6 +116,8 @@ VioEstimator::VioEstimator(VioConfig config)
       preintegrator_(config_.imu_noise, config_.gravity_mps2, config_.max_imu_gap_ns),
       window_(config_.window_capacity), optimizer_(config_),
       keyframes_(config_.keyframe, require_extrinsic(config_)) {
+    if (config_.max_speed_mps && (!std::isfinite(*config_.max_speed_mps) || *config_.max_speed_mps <= 0))
+        throw std::invalid_argument("Invalid translation speed limit");
     if (config_.max_pending_imu_samples < 2) throw std::invalid_argument("IMU history capacity must retain interval brackets");
 }
 
@@ -165,6 +167,7 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
             if (pending.size() > config_.max_pending_imu_samples) throw std::invalid_argument("Initial IMU history exceeds capacity");
             window_.commit(candidate);
             latest_state_ = state;
+            last_visual_ = state;
             pending_imu_ = std::move(pending);
             imu_frame_id_ = std::move(imu_frame);
             result.status = VioStatus::Initialized;
@@ -211,6 +214,13 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
         result.status = VioStatus::ImuOnly;
         result.detail = visual.detail.empty() ? "No accepted visual constraint; using IMU prediction" : visual.detail;
         auto output_state = predicted;
+        const auto plausible = [&](const NavState& s, const NavState& previous) {
+            if (!config_.max_speed_mps) return true;
+            const auto delta = s.T_world_imu.get_minor<3,1>(0,3) - previous.T_world_imu.get_minor<3,1>(0,3);
+            const double dt = (s.timestamp_ns - previous.timestamp_ns) * 1e-9;
+            return cv::norm(delta) <= dt * *config_.max_speed_mps &&
+                cv::norm(s.velocity_world_mps) <= *config_.max_speed_mps;
+        };
         if (visual.status == VisualStatus::Ready) {
             auto initial = predicted;
             const auto& extrinsic = *config_.T_imu_camera;
@@ -222,7 +232,9 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
             if (tracked.status != TrackBuildStatus::Ready) throw std::invalid_argument(tracked.detail);
             const auto optimized = optimizer_.optimize(candidate, tracked.tracks);
             result.optimization = optimized.statistics;
-            if (optimized.status == OptimizationStatus::Ready) {
+            if (optimized.status == OptimizationStatus::Ready && !plausible(optimized.states.back(),*last_visual_)) {
+                result.detail = "Visual step exceeded speed limit; using IMU prediction";
+            } else if (optimized.status == OptimizationStatus::Ready) {
                 for (std::size_t i = 0; i < candidate.frames.size(); ++i) candidate.frames[i].state = optimized.states.at(i);
                 output_state = candidate.frames.back().state;
                 // Use the optimized reference state, not a stale pre-solve pose.
@@ -251,6 +263,15 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
                 result.detail = "Visual optimization unavailable; using IMU prediction: " + optimized.detail;
             }
         }
+        // The SDK guard also bounds a single blind translation. A long gap
+        // can yield a large displacement even at a moderate average speed.
+        const auto imu_step = predicted.T_world_imu.get_minor<3,1>(0,3) -
+                              latest_state_->T_world_imu.get_minor<3,1>(0,3);
+        if (result.status == VioStatus::ImuOnly && (!plausible(output_state,*latest_state_) ||
+            (config_.max_speed_mps && cv::norm(imu_step) > 0.5))) {
+            result.publishable = false;
+            result.detail = "IMU prediction exceeded speed or step limit";
+        }
         // Do not keep matching an old view indefinitely after a fast turn.
         // Re-seed the visual window at the propagated state, preserving IMU
         // bias and time. This frame is still degraded and cannot enter a map.
@@ -267,6 +288,7 @@ VioResult VioEstimator::process(const PreparedFrame& frame, const VisualResult& 
         consecutive_losses_ = losses;
         pending_imu_ = std::move(pending);
         latest_state_ = output_state;
+        if (result.status == VioStatus::Tracking) last_visual_ = output_state;
         result.accepted = true;
         result.state = output_state;
         result.T_world_camera = output_state.T_world_imu * *config_.T_imu_camera;
@@ -294,6 +316,7 @@ void VioEstimator::reset() {
     initializer_.reset();
     window_.reset();
     latest_state_.reset();
+    last_visual_.reset();
     pending_imu_.clear();
     imu_frame_id_.clear();
     consecutive_losses_ = 0;

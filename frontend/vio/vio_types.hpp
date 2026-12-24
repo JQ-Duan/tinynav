@@ -21,7 +21,10 @@ struct InitializerConfig {
     double max_gyro_std_radps{0.01};
     double max_mean_gyro_radps{0.15};
     double gravity_magnitude_tolerance_mps2{0.75};
-    ImuBias initial_bias;  // Accel prior is retained, not estimated from one pose.
+    ImuBias initial_bias;
+    // October ZED initialization: forward is +X; estimate only the radial
+    // component of the residual accelerometer bias from stationary readings.
+    bool legacy_camera_axes{};
 };
 
 struct ImuNoiseConfig {
@@ -61,6 +64,7 @@ struct VioConfig {
     std::optional<cv::Matx44d> T_imu_camera;
     std::string imu_frame_id;  // Empty adopts the first accepted frame's ID.
     std::optional<TimestampNs> max_imu_gap_ns;
+    std::optional<double> max_speed_mps;
     InitializerConfig initializer;
     ImuNoiseConfig imu_noise;
     OptimizerConfig optimizer;
@@ -139,6 +143,9 @@ struct VioResult {
     // FrameAssembler. Waiting/error without acceptance must not advance it.
     bool accepted{};
     bool keyframe_selected{};
+    // A discontinuous IMU prediction can advance the integration boundary
+    // without being suitable for external publication.
+    bool publishable{true};
     std::optional<NavState> state;
     std::optional<cv::Matx44d> T_world_camera;
     OptimizationStatistics optimization;

@@ -110,7 +110,8 @@ void Pipeline::calibration(const sensor_msgs::msg::CameraInfo& left,
 
 void Pipeline::emit_prediction() {
     auto value = propagation_.advance();
-    if (value && odometry) odometry(*value);
+    if (value && odometry && (!config_.vio.max_speed_mps ||
+        cv::norm(value->state.velocity_world_mps) <= *config_.vio.max_speed_mps)) odometry(*value);
 }
 
 bool Pipeline::imu(const ImuSamplePtr& msg) {
@@ -185,6 +186,12 @@ void Pipeline::process(const SynchronizedFrame& synced) {
     }
     if (!frames_.commit_frame(synced.id)) throw std::logic_error("Frame no longer pending");
     if (estimate.status == VioStatus::ImuOnly) {
+        if (!estimate.publishable) {
+            ++counters_.rejected;
+            counters_.last_error = estimate.detail;
+            if (tracking_lost) tracking_lost(estimate.detail);
+            return;
+        }
         ++counters_.degraded;
         counters_.last_error = estimate.detail;
     } else {

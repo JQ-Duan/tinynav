@@ -115,14 +115,17 @@ InitializationResult Initializer::initialize(TimestampNs frame_time_ns) const {
         return {InitializationStatus::MotionDetected, {}, "Startup acceleration/angular rate is incompatible with rest"};
     }
     // Static specific force points against world gravity. Yaw is a local gauge,
-    // not an absolute heading measurement. Accel bias remains the supplied prior.
+    // independent of absolute heading.
     const Eigen::Vector3d force(specific_force[0], specific_force[1], specific_force[2]);
     Eigen::Matrix3d rotation = Eigen::Quaterniond::FromTwoVectors(force, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-    const double yaw = std::atan2(rotation(1, 0), rotation(0, 0));
+    const double yaw = std::atan2(rotation(1, 0), rotation(0, 0)) +
+                       (config_.legacy_camera_axes ? CV_PI/2 : 0.);
     rotation = Eigen::AngleAxisd(-yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix() * rotation;
     NavState state;
     state.timestamp_ns = frame_time_ns;
     state.bias = config_.initial_bias;
+    if (config_.legacy_camera_axes)
+        state.bias.accelerometer_mps2 += specific_force * (1. - gravity_mps2_ / magnitude);
     state.bias.gyroscope_radps = mean_gyro;
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 3; ++col) state.T_world_imu(row, col) = rotation(row, col);

@@ -141,6 +141,21 @@ void initializer_rules() {
     CHECK(init.initialize(kStart).status == InitializationStatus::InvalidData);
 }
 
+void camera_initialization() {
+    InitializerConfig c;
+    c.legacy_camera_axes = true;
+    Initializer init(c);
+    for (auto imu : interval(0,kStart)) {
+        imu.acceleration_mps2 = {0,-9.91,0};
+        imu.angular_velocity_radps = {0,0,0};
+        init.add(imu);
+    }
+    const auto s = init.initialize(kStart).state.value();
+    const auto R = s.T_world_imu.get_minor<3,3>(0,0);
+    CHECK(cv::norm(R * cv::Vec3d(0,0,1) - cv::Vec3d(1,0,0)) < 1e-8);
+    CHECK(cv::norm(s.bias.accelerometer_mps2 - cv::Vec3d(0,-0.1,0)) < 1e-8);
+}
+
 void tilted_initialization() {
     const auto config = configuration();
     Initializer init(config.initializer);
@@ -244,6 +259,24 @@ void rejection_and_visual_recovery() {
     CHECK(!estimator.latest_state() && estimator.window().frames.empty() && !estimator.reference_features());
 }
 
+void rejected_inertial_jump() {
+    auto config = configuration();
+    config.max_speed_mps = 2.;
+    VioEstimator estimator(config);
+    initialize(estimator);
+    auto data = frame(2);
+    for (auto& imu : data.imu)
+        if (imu.timestamp_ns > kStart) imu.acceleration_mps2[0] += 50.;
+    auto visual = vision(data, estimator.reference_features());
+    visual.status = VisualStatus::GeometryRejected;
+    visual.geometry.reset();
+    const auto result = estimator.process(data, visual);
+    CHECK(result.accepted && result.status == VioStatus::ImuOnly);
+    CHECK(!result.publishable && !result.keyframe_selected);
+    CHECK(estimator.latest_state()->frame_id == 2);
+    CHECK(estimator.reference_features()->frame_id == 1);
+}
+
 void lost_reference() {
     VioEstimator estimator(configuration());
     initialize(estimator);
@@ -342,10 +375,12 @@ int main() {
     try {
         initializer_rules();
         tilted_initialization();
+        camera_initialization();
         initialization_requires_visual_data();
         window_and_nonkeyframe_intervals();
         rejection_and_visual_recovery();
         lost_reference();
+        rejected_inertial_jump();
         overlapping_imu_immutability();
         rotating_rig_with_camera_extrinsic();
         std::cout << "7 VIO estimator/initializer test groups passed\n";
