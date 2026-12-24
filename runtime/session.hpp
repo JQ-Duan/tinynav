@@ -9,6 +9,9 @@ struct Options {
     frontend::PipelineConfig pipeline;
     std::filesystem::path models{"models"};
     std::string command, bag, csv, map, output;
+    std::string root{"tinynav_db_cpp"}, site, robot{"pi_plus"}, address{"127.0.0.1"};
+    int port{8000};
+    bool motion{};
 };
 
 class Session {

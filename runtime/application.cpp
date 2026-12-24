@@ -1,5 +1,6 @@
 #include "runtime/application.hpp"
 #include "runtime/session.hpp"
+#include "runtime/live.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,11 @@ namespace fs = std::filesystem;
 void help() {
     std::cout << "tinynav replay --bag DIR [--csv NEW_FILE] [--map DIR]\n"
               << "tinynav map --bag DIR --output NEW_DIR\n"
+              << "tinynav live [--map DIR] --extrinsic FILE | --legacy-axes\n"
+              << "tinynav serve [live options] [--db DIR] [--site DIR] [--port N]\n"
+              << "  --address IP              Web bind address (default 127.0.0.1)\n"
+              << "  --robot NAME              platform profile (default pi_plus)\n"
+              << "  --enable-motion           allow live commands (requires calibrated extrinsic)\n"
               << "  --model-dir DIR | --orb   TensorRT plans or CPU ORB\n"
               << "  --hz HZ                   visual update limit (default 4)\n"
               << "  --integer-depth-scale N   metres per 16UC1 unit\n"
@@ -30,7 +36,9 @@ double number(const std::string& s) {
 Options parse(const std::vector<std::string>& args) {
     Options o;
     o.command = args.at(1);
-    if (o.command != "replay" && o.command != "map") throw std::invalid_argument("Unknown command " + o.command);
+    const bool online = o.command == "live" || o.command == "serve";
+    bool calibrated = false;
+    if (!online && o.command != "replay" && o.command != "map") throw std::invalid_argument("Unknown command " + o.command);
     auto& p = o.pipeline;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const auto& key = args.at(i);
@@ -42,6 +50,17 @@ Options parse(const std::vector<std::string>& args) {
         else if (key == "--map") o.map = value();
         else if (key == "--output") o.output = value();
         else if (key == "--csv") o.csv = value();
+        else if (key == "--enable-motion") o.motion = true;
+        else if (key == "--db") o.root = value();
+        else if (key == "--site") o.site = value();
+        else if (key == "--address") o.address = value();
+        else if (key == "--robot") o.robot = value();
+        else if (key == "--port") {
+            const double port = number(value());
+            if (port < 1 || port > 65535 || std::floor(port) != port)
+                throw std::invalid_argument("Invalid Web port");
+            o.port = static_cast<int>(port);
+        }
         else if (key == "--orb") p.cpu_orb = true;
         else if (key == "--model-dir") o.models = value();
         else if (key == "--integer-depth-scale") p.depth.integer_depth_scale = number(value());
@@ -53,6 +72,7 @@ Options parse(const std::vector<std::string>& args) {
             if (p.vio.T_imu_camera) throw std::invalid_argument("Specify one extrinsic");
             auto pose = cv::Matx44d::eye();
             if (key == "--extrinsic") {
+                calibrated = true;
                 std::ifstream input(value());
                 for (auto& x : pose.val)
                     if (!(input >> x)) throw std::invalid_argument("Expected 16 extrinsic entries");
@@ -62,7 +82,13 @@ Options parse(const std::vector<std::string>& args) {
             p.vio.T_imu_camera = pose;
         } else throw std::invalid_argument("Unknown option " + key);
     }
-    if (o.bag.empty()) throw std::invalid_argument("--bag DIR required");
+    if (online) {
+        if (!p.vio.T_imu_camera) throw std::invalid_argument("Supply --extrinsic FILE or --legacy-axes");
+        if (!o.bag.empty() || !o.csv.empty()) throw std::invalid_argument("Offline options with live input");
+    }
+    if (o.motion && (!online || !calibrated || p.cpu_orb))
+        throw std::invalid_argument("Motion requires online mode, --extrinsic FILE and TensorRT");
+    if (!online && o.bag.empty()) throw std::invalid_argument("--bag DIR required");
     if ((o.command == "map") != !o.output.empty() || (o.command == "map" && !o.map.empty()))
         throw std::invalid_argument("map requires --output NEW_DIR and cannot use --map");
     if (!p.vio.T_imu_camera) {
@@ -123,10 +149,11 @@ int process_bag(const Options& o, Progress progress) {
     return 0;
 }
 
-int run(const std::vector<std::string>& args) {
+int run(const std::vector<std::string>& args, int argc, char** argv) {
     if (args.size() < 2 || args.at(1) == "--help") { help(); return 0; }
     cv::setNumThreads(1);
     auto o = parse(args);
+    if (o.command == "serve" || o.command == "live") return live(o,argc,argv);
     return process_bag(o);
 }
 }  // namespace tinynav::runtime

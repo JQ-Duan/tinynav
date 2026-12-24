@@ -10,7 +10,7 @@
 int main(int argc, char** argv) {
     try {
 #ifdef TINYNAV_RUNTIME
-        return tinynav::runtime::run(rclcpp::remove_ros_arguments(argc,argv));
+        return tinynav::runtime::run(rclcpp::remove_ros_arguments(argc,argv),argc,argv);
 #else
         rclcpp::init(argc, argv);
         auto receiver = std::make_shared<tinynav::frontend::SensorReceiver>();

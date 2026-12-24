@@ -209,4 +209,16 @@ endif()
 
 if(TINYNAV_ENABLE_VIO)
     add_subdirectory(web)
+    find_package(jsoncpp CONFIG REQUIRED)
+    target_sources(tinynav_runtime PRIVATE runtime/live.cpp)
+    target_link_libraries(tinynav_runtime tinynav_sensor_receiver tinynav_navigation
+        tinynav_web JsonCpp::JsonCpp)
+endif()
+
+if(TINYNAV_ENABLE_VIO AND BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME runtime_live COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_test.py" "$<TARGET_FILE:tinynav>")
+    set_tests_properties(runtime_live PROPERTIES TIMEOUT 30
+        ENVIRONMENT "ROS_DOMAIN_ID=192;ROS_LOCALHOST_ONLY=1")
 endif()
