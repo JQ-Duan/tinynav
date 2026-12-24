@@ -38,4 +38,12 @@ if(BUILD_TESTING)
     add_executable(map_keyframe_test ../tests/map_keyframe_test.cpp)
     target_link_libraries(map_keyframe_test PRIVATE tinynav_keyframes)
     add_test(NAME map_keyframe COMMAND map_keyframe_test)
+
+    option(TINYNAV_TEST_LEGACY_IMPORT "Test offline Python map conversion with NumPy" OFF)
+    if(TINYNAV_TEST_LEGACY_IMPORT)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME map_legacy_import COMMAND ${CMAKE_COMMAND} -E env
+            "TINYNAV_MAP_CHECK=$<TARGET_FILE:tinynav_map_check>"
+            "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/../tests/convert_legacy_map_test.py")
+    endif()
 endif()
