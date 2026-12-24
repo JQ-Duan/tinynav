@@ -1,4 +1,4 @@
-#include "maps/map_store.hpp"
+#include "maps/navigation_map.hpp"
 
 #include <sqlite3.h>
 #include <cstdlib>
@@ -62,6 +62,51 @@ void conversions() {
     rejects([] { Array::from_mat(cv::Mat(3, 3, CV_8UC3)); });
 }
 
+void navigation() {
+    TempDirectory temp;
+    MapStore db(temp.path / "map.sqlite3", OpenMode::Create);
+    const cv::Matx33d K(200, 0, 1, 0, 200, 1, 0, 0, 1);
+    auto baseline = Array::from_mat(cv::Mat(1, 1, CV_64F, cv::Scalar(0.063)));
+    baseline.shape.clear();
+    auto meta = Array::from_mat(cv::Mat(cv::Vec4f(1, 2, 3, 0.1f)));
+    meta.shape = {4};
+    int dims[] = {2, 3, 4};
+    db.write(Scope::Map, 0, {
+        {"intrinsics", Array::from_mat(cv::Mat(K))},
+        {"baseline", baseline},
+        {"occupancy_meta", meta},
+        {"occupancy_grid", Array::from_mat(cv::Mat(3, dims, CV_8U, cv::Scalar(2)))},
+        {"sdf_map", Array::from_mat(cv::Mat(3, dims, CV_32F, cv::Scalar(0.5)))},
+        {"vlad_centres", Array::from_mat(cv::Mat(2, 3, CV_32F, cv::Scalar(1)))}
+    });
+    rejects([&] { load_navigation_map(db); });
+    Keyframe frame;
+    frame.depth_meters = cv::Mat(2, 2, CV_32F, cv::Scalar(1));
+    frame.features.image_size = {2, 2};
+    frame.features.intrinsics = K;
+    frame.features.descriptors = cv::Mat(1, 4, CV_32F, cv::Scalar(0.5));
+    frame.features.keypoints = {{0, 0}};
+    frame.features.valid = {1};
+    frame.features.timestamp_ns = 88;
+    db.write(Scope::Frame, 88, encode_keyframe(frame));
+    rejects([&] { load_navigation_map(db); });  // No retrieval index yet.
+    auto vlad = Array::from_mat(cv::Mat(6, 1, CV_32F, cv::Scalar(0.25)));
+    vlad.shape = {6};
+    db.write(Scope::Frame, 88, {{"vlad_descriptor", vlad}});
+    auto map = load_navigation_map(db);
+    CHECK(map.origin == cv::Vec3f(1, 2, 3) && map.resolution_m == 0.1f);
+    CHECK(map.stamps.size() == 1 && map.stamps.front() == 88);
+    CHECK(map.occupancy_grid.size[2] == 4 && map.sdf_map.total() == 24);
+    CHECK(read_keyframe(db, map, 88, 3).features.frame_id == 3);
+    CHECK(read_vlad(db, map, 88).size() == cv::Size(6, 1));
+    vlad.shape = {3};
+    vlad.data.resize(12);
+    db.write(Scope::Frame, 88, {{"vlad_descriptor", vlad}}, WriteMode::Upsert);
+    rejects([&] { read_vlad(db, map, 88); });
+    db.write(Scope::Map, 0, {{"sdf_map", vlad}}, WriteMode::Upsert);
+    rejects([&] { load_navigation_map(db); });
+}
+
 void database() {
     TempDirectory temp;
     const auto path = temp.path / "map.sqlite3";
@@ -122,6 +167,7 @@ int main() {
     try {
         conversions();
         database();
+        navigation();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

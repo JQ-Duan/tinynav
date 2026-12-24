@@ -19,16 +19,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(tinynav_maps PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_executable(tinynav_map_check map_check.cpp)
-target_link_libraries(tinynav_map_check PRIVATE tinynav_maps)
-
-if(BUILD_TESTING)
-    add_executable(map_store_test ../tests/map_store_test.cpp)
-    target_link_libraries(map_store_test PRIVATE tinynav_maps SQLite::SQLite3)
-    add_test(NAME map_store COMMAND map_store_test)
-endif()
-
-add_library(tinynav_keyframes keyframe.cpp)
+add_library(tinynav_keyframes keyframe.cpp navigation_map.cpp)
 target_link_libraries(tinynav_keyframes PUBLIC tinynav_maps)
 if(TARGET tinynav_visual_frontend)
     target_link_libraries(tinynav_keyframes PUBLIC tinynav_visual_frontend)
@@ -36,7 +27,14 @@ else()
     target_sources(tinynav_keyframes PRIVATE ../frontend/features/feature_types.cpp)
 endif()
 
+add_executable(tinynav_map_check map_check.cpp)
+target_link_libraries(tinynav_map_check PRIVATE tinynav_keyframes)
+
 if(BUILD_TESTING)
+    add_executable(map_store_test ../tests/map_store_test.cpp)
+    target_link_libraries(map_store_test PRIVATE tinynav_keyframes SQLite::SQLite3)
+    add_test(NAME map_store COMMAND map_store_test)
+
     add_executable(map_keyframe_test ../tests/map_keyframe_test.cpp)
     target_link_libraries(map_keyframe_test PRIVATE tinynav_keyframes)
     add_test(NAME map_keyframe COMMAND map_keyframe_test)
