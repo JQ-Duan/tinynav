@@ -24,6 +24,9 @@ public:
     ~Builder();
     // T_map_camera here is the raw odometry pose of this keyframe.
     void add(const maps::Keyframe& frame, const cv::Mat& left_gray, double baseline_m);
+    // Optional colour evidence can arrive after the stereo pass.
+    void color(std::int64_t stamp_ns, const cv::Mat& bgr, const std::vector<float>& semantic = {});
+    void color_calibration(const std::optional<cv::Matx33d>& K, const std::optional<cv::Matx44d>& left_from_rgb);
     void odometry(std::int64_t stamp_ns, const cv::Matx44d& pose, const cv::Vec3d& velocity);
     void finish();
 

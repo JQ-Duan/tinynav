@@ -124,6 +124,10 @@ void localization_test(const fs::path& path, const cv::Mat& image) {
     builder.add(frame, image, 0.063);
     rejects([&] { builder.add(frame, image, 0.063); });
     rejects([&] { builder.odometry(t0, cv::Matx44d::zeros(), cv::Vec3d{}); });
+    cv::Mat bgr(image.size(),CV_8UC3,cv::Scalar(80,40,10));
+    rejects([&]{ builder.color(t0+1,bgr); });
+    builder.color(t0,bgr,{0.6F,0.8F});
+    builder.color_calibration(frame.features.intrinsics,cv::Matx44d::eye());
     builder.odometry(t0 + 1, frame.T_map_camera, cv::Vec3d(1, 2, 3));
     REQUIRE(!fs::exists(path));
     builder.finish();
@@ -135,6 +139,9 @@ void localization_test(const fs::path& path, const cv::Mat& image) {
     REQUIRE(fs::is_regular_file(path / "pois.json"));
     maps::MapStore db(path / "map.sqlite3");
     auto map = maps::load_navigation_map(db);
+    REQUIRE(cv::norm(cv::imread((path / "rgb" / png.filename()).string()),bgr) == 0);
+    REQUIRE(db.get(maps::Scope::Frame,t0,"semantic_embedding")->shape == std::vector<int>{2});
+    REQUIRE(db.get(maps::Scope::Map,0,"T_rgb_to_infra1").has_value());
     REQUIRE(map.stamps.size() == 1 && map.stamps.front() == t0);
     REQUIRE(map.vlad_centres.size() == cv::Size(64, 32));
     REQUIRE(std::abs(cv::norm(maps::read_vlad(db, map, t0)) - 1) < 1e-6);

@@ -256,6 +256,43 @@ void Builder::add(const maps::Keyframe& frame, const cv::Mat& gray, double basel
     }
 }
 
+void Builder::color(std::int64_t stamp, const cv::Mat& bgr, const std::vector<float>& semantic) {
+    auto& b = *impl_;
+    b.require_open();
+    if (!std::binary_search(b.stamps.begin(), b.stamps.end(), stamp) || bgr.empty() ||
+        bgr.type() != CV_8UC3 || bgr.dims != 2)
+        throw std::invalid_argument("Expected colour image for an existing keyframe");
+    const auto dir = b.output.path() / "rgb";
+    fs::create_directory(dir);
+    const auto path = dir / (std::to_string(stamp) + ".png");
+    if (fs::exists(path)) throw std::invalid_argument("Duplicate keyframe colour");
+    if (!semantic.empty()) {
+        if (std::abs(cv::norm(semantic) - 1.0) > 1e-4 || !cv::checkRange(cv::Mat(semantic)))
+            throw std::invalid_argument("Expected a normalized semantic vector");
+        b.db->write(Scope::Frame, stamp, {{"semantic_embedding", vector_data(cv::Mat(semantic))}});
+    }
+    write_png(path,bgr);
+}
+
+void Builder::color_calibration(const std::optional<cv::Matx33d>& K,
+                                const std::optional<cv::Matx44d>& left_from_rgb) {
+    impl_->require_open();
+    maps::Fields data;
+    if (K) {
+        if ((*K)(0,0) <= 0 || (*K)(1,1) <= 0 || !cv::checkRange(*K))
+            throw std::invalid_argument("Invalid colour camera intrinsics");
+        data.emplace("rgb_camera_intrinsics",Array::from_mat(cv::Mat(*K)));
+    }
+    if (left_from_rgb) {
+        const auto R = left_from_rgb->get_minor<3,3>(0,0);
+        if (!cv::checkRange(*left_from_rgb) || cv::norm(left_from_rgb->row(3)-cv::Matx14d(0,0,0,1))>1e-8 ||
+            cv::norm(R.t()*R-cv::Matx33d::eye())>1e-5 || cv::determinant(R)<=0)
+            throw std::invalid_argument("Invalid colour camera transform");
+        data.emplace("T_rgb_to_infra1",Array::from_mat(cv::Mat(*left_from_rgb)));
+    }
+    if (!data.empty()) impl_->db->write(Scope::Map,0,data);
+}
+
 void Builder::odometry(std::int64_t stamp, const cv::Matx44d& pose, const cv::Vec3d& velocity) {
     impl_->require_open();
     const auto rotation = pose.get_minor<3, 3>(0, 0);
@@ -298,7 +335,7 @@ void Builder::finish() {
     std::ofstream pois;
     pois.exceptions(std::ios::failbit | std::ios::badbit);
     pois.open(b.output.path() / "pois.json");
-    pois << "{}\n";
+    pois << R"({"0":{"id":0,"name":"home","position":[0.0,0.0,0.0]}})" << '\n';
     pois.close();
     b.db.reset();
     b.output.publish();
